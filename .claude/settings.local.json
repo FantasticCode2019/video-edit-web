@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 *)",
+      "Bash(npm install *)",
+      "Bash(sudo chown *)",
+      "Bash(npm cache *)",
+      "Bash(npx vite *)",
+      "Bash(npm run *)",
+      "WebFetch(domain:localhost)",
+      "Bash(curl -s http://localhost:5173/login)",
+      "Bash(npx *)",
+      "Bash(curl -s http://localhost:8081)"
+    ]
+  }
+}

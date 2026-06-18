@@ -1,0 +1,2258 @@
+openapi: 3.1.0
+info:
+  title: VideoGen Studio API
+  version: 1.0.0
+  description: |
+    VideoGen Studio — AI 视频生产工作台后端 API 文档。
+
+    覆盖从选题、脚本、分镜、素材生成、配音、剪辑、字幕、特效到导出的全流程 API，
+    以及认证、项目管理、设置中心、积分充值、模型市场等辅助模块。
+
+    ## 认证
+    除 `/auth/*` 端点外，所有 API 需在请求头携带 `Authorization: Bearer <token>`。
+
+    ## 通用响应格式
+    - 成功: `{ "ok": true, "data": { ... } }`
+    - 失败: `{ "ok": false, "error": { "code": "...", "message": "..." } }`
+
+    ## 模型适配器
+    视频/图片/音乐/语音生成端点设计为模型无关（model-agnostic），通过 `model` 参数
+    指定具体模型提供商（如 Runway Gen-4、Kling、Stable Diffusion、Suno 等）。
+
+  contact:
+    name: VideoGen Studio
+    url: https://github.com/videogen-studio
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: /api/v1
+    description: 本地开发服务器
+
+tags:
+  - name: Auth
+    description: 用户认证与授权
+  - name: Projects
+    description: 项目管理 CRUD
+  - name: Scripts
+    description: 脚本、选题与 AI 文案生成
+  - name: Storyboard
+    description: 分镜脚本拆分与管理
+  - name: Materials
+    description: AI 视频/图片素材生成
+  - name: Sound
+    description: AI 语音合成与音乐生成
+  - name: Subtitles
+    description: 语音识别与字幕编辑
+  - name: Editing
+    description: AI 智能剪辑
+  - name: Export
+    description: 多格式导出分发
+  - name: Assets
+    description: 素材资源管理
+  - name: Tasks
+    description: 异步任务查询与管理
+  - name: Settings
+    description: API Key 配置管理
+  - name: Credits
+    description: 积分充值与消费记录
+  - name: ModelMarket
+    description: AI 模型市场
+
+# ============================================================
+# 通用 Schemas
+# ============================================================
+
+components:
+  schemas:
+
+    # --- 通用 ---
+    SuccessResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+          enum: [true]
+        data:
+          type: object
+
+    ErrorResponse:
+      type: object
+      required: [ok, error]
+      properties:
+        ok:
+          type: boolean
+          enum: [false]
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: 错误码（如 NOT_FOUND、VALIDATION_ERROR、UNAUTHORIZED）
+            message:
+              type: string
+              description: 人类可读的错误描述
+
+    Pagination:
+      type: object
+      properties:
+        page:
+          type: integer
+          default: 1
+        pageSize:
+          type: integer
+          default: 20
+
+    # --- 用户 ---
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          example: user_001
+        username:
+          type: string
+          example: demo_user
+        email:
+          type: string
+          format: email
+          example: demo@videogen.studio
+        plan:
+          type: string
+          enum: [free, professional, enterprise]
+          example: professional
+        credits:
+          type: integer
+          example: 1250
+        avatar:
+          type: string
+          example: ""
+        createdAt:
+          type: string
+          format: date-time
+
+    # --- 项目 ---
+    Project:
+      type: object
+      properties:
+        id:
+          type: string
+          example: proj_001
+        title:
+          type: string
+          example: 职场沟通技巧
+        status:
+          type: string
+          enum: [draft, generating, completed, exported]
+          example: generating
+        coverUrl:
+          type: string
+        aspectRatio:
+          type: string
+          enum: ['9:16', '16:9', '1:1']
+          example: '9:16'
+        duration:
+          type: integer
+          description: 视频时长（秒）
+          example: 45
+        step:
+          type: string
+          enum: [topic, script, storyboard, material, sound, editing, done]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ProjectListData:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Project'
+        total:
+          type: integer
+        page:
+          type: integer
+        pageSize:
+          type: integer
+
+    # --- 脚本 ---
+    ScriptStatus:
+      type: string
+      enum: [draft, completed]
+
+    Script:
+      type: object
+      properties:
+        id:
+          type: string
+          example: script_1
+        title:
+          type: string
+          example: 职场沟通技巧-口播脚本
+        content:
+          type: string
+          description: 脚本文案全文
+        template:
+          type: string
+          enum: [知识科普, 产品种草, 剧情反转, 口播测评, 企业宣传, 课程讲解]
+        status:
+          $ref: '#/components/schemas/ScriptStatus'
+        wordCount:
+          type: integer
+        estimatedDuration:
+          type: integer
+          description: 预计时长（秒）
+        projectId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ScriptListData:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Script'
+        total:
+          type: integer
+
+    # --- 选题 ---
+    Topic:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        direction:
+          type: string
+          description: 选题方向
+        style:
+          type: string
+        estimatedDuration:
+          type: integer
+        hookStrength:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: 钩子强度评分
+        copyScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: 文案质量评分
+        outline:
+          type: string
+          description: 内容结构大纲
+
+    TopicListData:
+      type: object
+      properties:
+        topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/Topic'
+
+    # --- 结构分析 ---
+    StructureAnalysis:
+      type: object
+      properties:
+        hook:
+          type: object
+          properties:
+            detected: { type: boolean }
+            score: { type: integer }
+            text: { type: string }
+        painPoint:
+          type: object
+          properties:
+            detected: { type: boolean }
+            score: { type: integer }
+            text: { type: string }
+        solution:
+          type: object
+          properties:
+            detected: { type: boolean }
+            score: { type: integer }
+            text: { type: string }
+        cta:
+          type: object
+          properties:
+            detected: { type: boolean }
+            score: { type: integer }
+            text: { type: string }
+
+    # --- 分镜 ---
+    ShotType:
+      type: string
+      enum: [extreme_wide, wide, medium, medium_close, close, extreme_close]
+
+    CameraMovement:
+      type: string
+      enum: [static, pan, tilt, push, pull, track, handheld]
+
+    Transition:
+      type: string
+      enum: [cut, dissolve, wipe, fade_in, fade_out]
+
+    Shot:
+      type: object
+      properties:
+        id:
+          type: string
+          example: shot_1
+        shotNumber:
+          type: integer
+        scriptLine:
+          type: string
+          description: 镜头对应脚本行
+        duration:
+          type: number
+          description: 时长（秒）
+        scene:
+          type: string
+        character:
+          type: string
+        action:
+          type: string
+          description: 动作描述
+        shotType:
+          $ref: '#/components/schemas/ShotType'
+        cameraMovement:
+          $ref: '#/components/schemas/CameraMovement'
+        transition:
+          $ref: '#/components/schemas/Transition'
+        prompt:
+          type: string
+          description: 英文提示词（给视频生成模型使用）
+        status:
+          type: string
+          enum: [pending, generating, completed, failed]
+        versions:
+          type: array
+          items:
+            type: object
+
+    ShotListData:
+      type: object
+      properties:
+        shots:
+          type: array
+          items:
+            $ref: '#/components/schemas/Shot'
+        totalDuration:
+          type: number
+        characterSuggestions:
+          type: array
+          items:
+            type: string
+        sceneSuggestions:
+          type: array
+          items:
+            type: string
+
+    # --- 素材 ---
+    MaterialOutput:
+      type: object
+      properties:
+        id:
+          type: string
+        url:
+          type: string
+        thumbnailUrl:
+          type: string
+        duration:
+          type: number
+        resolution:
+          type: string
+        model:
+          type: string
+        prompt:
+          type: string
+        seed:
+          type: integer
+        generationTime:
+          type: number
+        cost:
+          type: integer
+          description: 消耗积分
+
+    MaterialTaskData:
+      type: object
+      properties:
+        taskId:
+          type: string
+        status:
+          type: string
+          enum: [completed, processing, queued, failed]
+        outputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/MaterialOutput'
+        message:
+          type: string
+
+    # --- 声音 ---
+    VoiceModel:
+      type: object
+      properties:
+        id:
+          type: string
+          example: tts_minimax
+        name:
+          type: string
+          example: MiniMax TTS
+        provider:
+          type: string
+          example: MiniMax
+        voices:
+          type: array
+          items:
+            type: string
+        costPerChar:
+          type: number
+        configured:
+          type: boolean
+
+    MusicModel:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        provider:
+          type: string
+        styles:
+          type: array
+          items:
+            type: string
+        costPerSecond:
+          type: number
+        configured:
+          type: boolean
+
+    TTSOutput:
+      type: object
+      properties:
+        id:
+          type: string
+        url:
+          type: string
+        text:
+          type: string
+        duration:
+          type: number
+        voice:
+          type: string
+        emotion:
+          type: string
+        speed:
+          type: number
+
+    # --- 字幕 ---
+    SubtitleLine:
+      type: object
+      properties:
+        id:
+          type: string
+        text:
+          type: string
+        startTime:
+          type: number
+        endTime:
+          type: number
+        speaker:
+          type: string
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    # --- 导出 ---
+    ExportRecord:
+      type: object
+      properties:
+        id:
+          type: string
+        projectId:
+          type: string
+        type:
+          type: string
+          enum: [mp4, jianying, premiere_pro]
+        status:
+          type: string
+          enum: [completed, processing, failed]
+        outputUrl:
+          type: string
+        fileSize:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    # --- 任务 ---
+    Task:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          example: 视频生成
+        status:
+          type: string
+          enum: [running, queued, completed, cancelled, failed]
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+        projectId:
+          type: string
+        shotId:
+          type: string
+        message:
+          type: string
+
+    # --- API Key ---
+    ApiKeyEntry:
+      type: object
+      properties:
+        id:
+          type: string
+        category:
+          type: string
+          enum: [LLM, TTS, 'Video Gen', 'Image Gen', 'Music Gen', ASR]
+        provider:
+          type: string
+        modelName:
+          type: string
+        maskedKey:
+          type: string
+          description: 脱敏后的 Key（如 "sk-a***b1c2"）
+        configured:
+          type: boolean
+        status:
+          type: string
+          enum: [connected, disconnected]
+
+    # --- 积分 ---
+    CreditPackage:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        credits:
+          type: integer
+        price:
+          type: number
+        popular:
+          type: boolean
+
+    CreditTransaction:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum: [充值, 消耗]
+        amount:
+          type: integer
+        balance:
+          type: integer
+        description:
+          type: string
+        model:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    # --- 模型市场 ---
+    MarketModel:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        provider:
+          type: string
+        category:
+          type: string
+          enum: [LLM, TTS, 'Video Gen', 'Image Gen', 'Music Gen', ASR]
+        description:
+          type: string
+        costPerUse:
+          type: integer
+          description: 每次调用消耗积分
+        enabled:
+          type: boolean
+        icon:
+          type: string
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+security:
+  - BearerAuth: []
+
+# ============================================================
+# 端点定义
+# ============================================================
+
+paths:
+
+  # ==================== AUTH ====================
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: 用户登录
+      description: 使用邮箱和密码登录，返回 JWT token 和用户信息。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: demo@videogen.studio
+                password:
+                  type: string
+                  minLength: 6
+                  example: demo123456
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          token:
+                            type: string
+                            description: JWT Bearer token
+                          user:
+                            $ref: '#/components/schemas/User'
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: 用户注册
+      description: 创建新账号，成功后自动登录并返回 token。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, email, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 2
+                  example: new_user
+                email:
+                  type: string
+                  format: email
+                  example: newuser@example.com
+                password:
+                  type: string
+                  minLength: 6
+      responses:
+        '200':
+          description: 注册成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          token:
+                            type: string
+                          user:
+                            $ref: '#/components/schemas/User'
+
+  /auth/profile:
+    get:
+      tags: [Auth]
+      summary: 获取当前用户信息
+      responses:
+        '200':
+          description: 用户信息
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/User'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: 刷新 Token
+      responses:
+        '200':
+          description: 新 Token
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          token:
+                            type: string
+
+  # ==================== PROJECTS ====================
+
+  /projects:
+    get:
+      tags: [Projects]
+      summary: 获取项目列表
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: 项目列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ProjectListData'
+
+    post:
+      tags: [Projects]
+      summary: 创建新项目
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                aspectRatio:
+                  type: string
+                  enum: ['9:16', '16:9', '1:1']
+                  default: '9:16'
+      responses:
+        '200':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+
+  /projects/{id}:
+    get:
+      tags: [Projects]
+      summary: 获取项目详情
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 项目详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+
+    put:
+      tags: [Projects]
+      summary: 更新项目
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                aspectRatio:
+                  type: string
+                status:
+                  type: string
+      responses:
+        '200':
+          description: 更新成功
+
+    delete:
+      tags: [Projects]
+      summary: 删除项目
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 删除成功
+
+  /projects/{id}/duplicate:
+    post:
+      tags: [Projects]
+      summary: 复制项目
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 复制成功
+
+  # ==================== SCRIPTS ====================
+
+  /scripts:
+    get:
+      tags: [Scripts]
+      summary: 获取脚本列表
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, draft, completed]
+            default: all
+        - name: keyword
+          in: query
+          schema:
+            type: string
+          description: 搜索关键词（匹配标题和内容）
+      responses:
+        '200':
+          description: 脚本列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ScriptListData'
+
+    post:
+      tags: [Scripts]
+      summary: 创建新脚本
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                content:
+                  type: string
+                template:
+                  type: string
+                projectId:
+                  type: string
+      responses:
+        '200':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Script'
+
+  /scripts/{id}:
+    get:
+      tags: [Scripts]
+      summary: 获取脚本详情
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 脚本详情
+        '404':
+          description: 脚本不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    put:
+      tags: [Scripts]
+      summary: 更新脚本
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                content:
+                  type: string
+                template:
+                  type: string
+      responses:
+        '200':
+          description: 更新成功
+
+    delete:
+      tags: [Scripts]
+      summary: 删除脚本
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 删除成功
+
+  /scripts/generate-topics:
+    post:
+      tags: [Scripts]
+      summary: AI 生成选题
+      description: 根据赛道、目标受众、创意描述生成多个选题方案。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                direction:
+                  type: string
+                  description: 内容赛道
+                audience:
+                  type: string
+                  description: 目标受众
+                creative:
+                  type: string
+                  description: 创意描述
+                style:
+                  type: string
+      responses:
+        '200':
+          description: 选题列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/TopicListData'
+
+  /scripts/generate:
+    post:
+      tags: [Scripts]
+      summary: AI 生成脚本
+      description: 根据选中的选题生成完整口播脚本，包含字幕行和结构分析。
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                topicId:
+                  type: string
+                template:
+                  type: string
+      responses:
+        '200':
+          description: 生成的脚本
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          script:
+                            type: string
+                          wordCount:
+                            type: integer
+                          estimatedDuration:
+                            type: integer
+                          subtitleLines:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/SubtitleLine'
+                          structureAnalysis:
+                            $ref: '#/components/schemas/StructureAnalysis'
+
+  /scripts/rewrite:
+    post:
+      tags: [Scripts]
+      summary: AI 改写脚本
+      description: 将脚本改写为指定风格（如口语化、正式等）。
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  type: string
+                style:
+                  type: string
+                  example: casual
+      responses:
+        '200':
+          description: 改写后的脚本
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          rewritten:
+                            type: string
+                          styleApplied:
+                            type: string
+                          wordCount:
+                            type: integer
+                          estimatedDuration:
+                            type: integer
+
+  # ==================== STORYBOARD ====================
+
+  /storyboard/auto-split:
+    post:
+      tags: [Storyboard]
+      summary: AI 自动拆分镜头
+      description: 根据脚本内容自动拆分为分镜镜头卡片。
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                scriptContent:
+                  type: string
+                projectId:
+                  type: string
+      responses:
+        '200':
+          description: 拆分结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ShotListData'
+
+  /storyboard/projects/{projectId}/shots:
+    post:
+      tags: [Storyboard]
+      summary: 手动添加镜头
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                shotNumber:
+                  type: integer
+                scriptLine:
+                  type: string
+                duration:
+                  type: number
+                scene:
+                  type: string
+                character:
+                  type: string
+                action:
+                  type: string
+                shotType:
+                  $ref: '#/components/schemas/ShotType'
+                cameraMovement:
+                  $ref: '#/components/schemas/CameraMovement'
+                transition:
+                  $ref: '#/components/schemas/Transition'
+                prompt:
+                  type: string
+      responses:
+        '200':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Shot'
+
+  /storyboard/projects/{projectId}/shots/{shotId}:
+    put:
+      tags: [Storyboard]
+      summary: 更新镜头卡片
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: shotId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Shot'
+      responses:
+        '200':
+          description: 更新成功
+
+    delete:
+      tags: [Storyboard]
+      summary: 删除镜头
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: shotId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 删除成功
+
+  /storyboard/projects/{projectId}/reorder:
+    post:
+      tags: [Storyboard]
+      summary: 重排镜头顺序
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                shotIds:
+                  type: array
+                  items:
+                    type: string
+                  description: 按新顺序排列的镜头 ID 数组
+      responses:
+        '200':
+          description: 排序成功
+
+  # ==================== MATERIALS ====================
+
+  /materials/text-to-video:
+    post:
+      tags: [Materials]
+      summary: 文本转视频
+      description: 根据文本提示词生成视频素材。当前为占位实现，可通过 model 参数指定视频模型。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt:
+                  type: string
+                duration:
+                  type: number
+                  default: 5
+                resolution:
+                  type: string
+                  default: '1080p'
+                model:
+                  type: string
+                  default: VideoGen-XL
+                seed:
+                  type: integer
+      responses:
+        '200':
+          description: 生成任务已提交
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MaterialTaskData'
+
+  /materials/image-to-video:
+    post:
+      tags: [Materials]
+      summary: 图片转视频
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [referenceImageUrl]
+              properties:
+                referenceImageUrl:
+                  type: string
+                prompt:
+                  type: string
+                duration:
+                  type: number
+                  default: 4
+                model:
+                  type: string
+      responses:
+        '200':
+          description: 生成任务已提交
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MaterialTaskData'
+
+  /materials/text-to-image:
+    post:
+      tags: [Materials]
+      summary: 文本转图片
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt:
+                  type: string
+                resolution:
+                  type: string
+                  default: 1024x1792
+                model:
+                  type: string
+                seed:
+                  type: integer
+      responses:
+        '200':
+          description: 生成任务已提交
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MaterialTaskData'
+
+  /materials/batch-generate:
+    post:
+      tags: [Materials]
+      summary: 批量生成素材
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shotIds]
+              properties:
+                shotIds:
+                  type: array
+                  items:
+                    type: string
+                model:
+                  type: string
+                resolution:
+                  type: string
+      responses:
+        '200':
+          description: 批量任务已提交
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          taskId:
+                            type: string
+                          status:
+                            type: string
+                          totalShots:
+                            type: integer
+                          completed:
+                            type: integer
+                          failed:
+                            type: integer
+                          outputs:
+                            type: array
+                            items:
+                              type: object
+
+  /materials/tasks/{taskId}:
+    get:
+      tags: [Materials]
+      summary: 查询素材生成任务状态
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 任务状态
+
+  /materials/feedback:
+    post:
+      tags: [Materials]
+      summary: 提交素材反馈
+      description: 对生成的素材进行"采用"/"备选"/"废弃"标记。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                shotId:
+                  type: string
+                materialId:
+                  type: string
+                status:
+                  type: string
+                  enum: [approved, backup, rejected]
+      responses:
+        '200':
+          description: 反馈已记录
+
+  # ==================== SOUND ====================
+
+  /sound/text-to-speech:
+    post:
+      tags: [Sound]
+      summary: 文本转语音 (TTS)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lines]
+              properties:
+                lines:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      text:
+                        type: string
+                voice:
+                  type: string
+                  example: xiaomei
+                emotion:
+                  type: string
+                  default: 自然
+                speed:
+                  type: number
+                  default: 1.0
+                model:
+                  type: string
+                  description: TTS 模型 ID
+                  example: tts_minimax
+      responses:
+        '200':
+          description: 语音合成任务已提交
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          taskId:
+                            type: string
+                          status:
+                            type: string
+                          outputs:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/TTSOutput'
+
+  /sound/generate-music:
+    post:
+      tags: [Sound]
+      summary: 生成背景音乐
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                style:
+                  type: string
+                  example: 轻快电子
+                duration:
+                  type: integer
+                  example: 45
+      responses:
+        '200':
+          description: 音乐生成任务已提交
+
+  /sound/generate-sfx:
+    post:
+      tags: [Sound]
+      summary: 生成音效
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                scenes:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      scene:
+                        type: string
+      responses:
+        '200':
+          description: 音效生成任务已提交
+
+  /sound/voice-models:
+    get:
+      tags: [Sound]
+      summary: 获取可用 TTS 模型列表
+      responses:
+        '200':
+          description: TTS 模型列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          models:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/VoiceModel'
+
+  /sound/music-models:
+    get:
+      tags: [Sound]
+      summary: 获取可用音乐生成模型列表
+      responses:
+        '200':
+          description: 音乐模型列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          models:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/MusicModel'
+
+  /sound/voice-models/{modelId}/configure:
+    post:
+      tags: [Sound]
+      summary: 配置 TTS 模型参数
+      parameters:
+        - name: modelId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                temperature:
+                  type: number
+                topP:
+                  type: number
+                defaultVoice:
+                  type: string
+      responses:
+        '200':
+          description: 配置已更新
+
+  # ==================== SUBTITLES ====================
+
+  /subtitles/generate:
+    post:
+      tags: [Subtitles]
+      summary: 语音转字幕 (ASR)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                audioUrl:
+                  type: string
+                projectId:
+                  type: string
+      responses:
+        '200':
+          description: 字幕生成结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          taskId:
+                            type: string
+                          status:
+                            type: string
+                          subtitles:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/SubtitleLine'
+
+  /subtitles/{id}:
+    put:
+      tags: [Subtitles]
+      summary: 更新字幕行
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubtitleLine'
+      responses:
+        '200':
+          description: 更新成功
+
+  /subtitles/apply-style:
+    post:
+      tags: [Subtitles]
+      summary: 应用字幕样式
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                styleId:
+                  type: string
+                subtitleIds:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: 样式已应用
+
+  # ==================== EDITING ====================
+
+  /editing/auto-edit:
+    post:
+      tags: [Editing]
+      summary: AI 自动剪辑
+      description: 自动将素材、配音、字幕组装为时间线。
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: string
+                targetDuration:
+                  type: integer
+      responses:
+        '200':
+          description: 剪辑任务已提交
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          taskId:
+                            type: string
+                          status:
+                            type: string
+                          timeline:
+                            type: object
+                            properties:
+                              duration:
+                                type: integer
+                              tracks:
+                                type: object
+                                properties:
+                                  video:
+                                    type: array
+                                  subtitle:
+                                    type: array
+                                  voice:
+                                    type: array
+                                  music:
+                                    type: array
+                                  sfx:
+                                    type: array
+                                  effects:
+                                    type: array
+
+  /editing/nlp-edit:
+    post:
+      tags: [Editing]
+      summary: 自然语言剪辑指令
+      description: 通过自然语言指令调整剪辑（如"剪到45秒"、"卡点音乐"）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [instruction]
+              properties:
+                instruction:
+                  type: string
+                  example: 把视频剪到45秒，节奏紧凑
+      responses:
+        '200':
+          description: 指令已执行
+
+  # ==================== EXPORT ====================
+
+  /export/mp4:
+    post:
+      tags: [Export]
+      summary: 导出 MP4
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: string
+                resolution:
+                  type: string
+                  default: '1080p'
+                aspectRatio:
+                  type: string
+                  enum: ['9:16', '16:9', '1:1']
+                frameRate:
+                  type: integer
+                  default: 30
+                codec:
+                  type: string
+                  enum: [h264, h265]
+                bitrate:
+                  type: string
+                burnSubtitles:
+                  type: boolean
+                watermark:
+                  type: boolean
+      responses:
+        '200':
+          description: 导出任务已提交
+
+  /export/jianying:
+    post:
+      tags: [Export]
+      summary: 导出剪映工程文件
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: string
+      responses:
+        '200':
+          description: 剪映工程文件
+
+  /export/premiere-pro:
+    post:
+      tags: [Export]
+      summary: 导出 Premiere Pro 工程文件
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                projectId:
+                  type: string
+      responses:
+        '200':
+          description: PR 工程文件
+
+  /export/tasks/{taskId}:
+    get:
+      tags: [Export]
+      summary: 查询导出任务状态
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 导出状态
+
+  /export/list/{projectId}:
+    get:
+      tags: [Export]
+      summary: 获取项目的导出记录列表
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 导出记录列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ExportRecord'
+
+  # ==================== ASSETS ====================
+
+  /assets:
+    get:
+      tags: [Assets]
+      summary: 获取素材资源列表
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [image, video, audio, font]
+      responses:
+        '200':
+          description: 资源列表
+
+    post:
+      tags: [Assets]
+      summary: 上传素材
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: 上传成功
+
+  /assets/{id}:
+    delete:
+      tags: [Assets]
+      summary: 删除素材
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 删除成功
+
+  # ==================== TASKS ====================
+
+  /tasks:
+    get:
+      tags: [Tasks]
+      summary: 获取任务队列
+      responses:
+        '200':
+          description: 任务列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Task'
+
+  /tasks/{taskId}/retry:
+    post:
+      tags: [Tasks]
+      summary: 重试失败任务
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已重新入队
+
+  /tasks/{taskId}/cancel:
+    post:
+      tags: [Tasks]
+      summary: 取消任务
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已取消
+
+  # ==================== SETTINGS ====================
+
+  /settings/api-keys:
+    get:
+      tags: [Settings]
+      summary: 获取所有 API Key 配置
+      responses:
+        '200':
+          description: API Key 列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ApiKeyEntry'
+
+  /settings/api-keys/{id}:
+    put:
+      tags: [Settings]
+      summary: 保存/更新 API Key
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [apiKey]
+              properties:
+                apiKey:
+                  type: string
+      responses:
+        '200':
+          description: 已保存
+
+    delete:
+      tags: [Settings]
+      summary: 清除 API Key
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已清除
+
+  /settings/api-keys/{id}/test:
+    post:
+      tags: [Settings]
+      summary: 测试 API Key 连接
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 测试结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                          status:
+                            type: string
+                            enum: [connected, disconnected]
+                          message:
+                            type: string
+
+  # ==================== CREDITS ====================
+
+  /credits/balance:
+    get:
+      tags: [Credits]
+      summary: 查询积分余额
+      responses:
+        '200':
+          description: 当前余额
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          balance:
+                            type: integer
+                            example: 1250
+
+  /credits/packages:
+    get:
+      tags: [Credits]
+      summary: 获取充值套餐列表
+      responses:
+        '200':
+          description: 套餐列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          packages:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/CreditPackage'
+
+  /credits/recharge:
+    post:
+      tags: [Credits]
+      summary: 充值积分
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [packageId]
+              properties:
+                packageId:
+                  type: string
+                  example: pkg_2
+      responses:
+        '200':
+          description: 充值成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          balance:
+                            type: integer
+                          transaction:
+                            $ref: '#/components/schemas/CreditTransaction'
+        '404':
+          description: 套餐不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /credits/transactions:
+    get:
+      tags: [Credits]
+      summary: 获取积分交易记录
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [all, 充值, 消耗]
+            default: all
+      responses:
+        '200':
+          description: 交易记录列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/CreditTransaction'
+                          total:
+                            type: integer
+
+  # ==================== MODEL MARKET ====================
+
+  /market/models:
+    get:
+      tags: [ModelMarket]
+      summary: 获取模型市场列表
+      parameters:
+        - name: category
+          in: query
+          schema:
+            type: string
+            enum: [all, LLM, TTS, 'Video Gen', 'Image Gen', 'Music Gen', ASR]
+            default: all
+        - name: keyword
+          in: query
+          schema:
+            type: string
+          description: 搜索模型名称或提供商
+      responses:
+        '200':
+          description: 模型列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/MarketModel'
+                          total:
+                            type: integer
+
+  /market/models/{id}/toggle:
+    post:
+      tags: [ModelMarket]
+      summary: 启用/停用模型
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 状态已切换
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/MarketModel'
